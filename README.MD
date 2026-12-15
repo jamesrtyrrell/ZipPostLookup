@@ -1,9 +1,9 @@
 ﻿# ZipPostLookup
 
 Fast, extensible in-memory postal code lookup for .NET.  
-Built-in data for the **United States** (<!-- zpl:us:codes -->43,501<!-- /zpl:us:codes --> ZIP codes), **Canada** (~<!-- zpl:ca:codes -->901,487<!-- /zpl:ca:codes --> postal codes, <!-- zpl:ca:entries -->620k<!-- /zpl:ca:entries --> compressed entries via FSA range compression), and **Mexico** (<!-- zpl:mx:codes -->32,896<!-- /zpl:mx:codes --> postal codes). All three countries are fully curated ✅.
+Built-in data for the **United States** (<!-- zpl:us:codes -->43,501<!-- /zpl:us:codes --> ZIP codes), **Canada** (~<!-- zpl:ca:codes -->901,482<!-- /zpl:ca:codes --> postal codes, <!-- zpl:ca:entries -->620k<!-- /zpl:ca:entries --> compressed entries via FSA range compression), and **Mexico** (<!-- zpl:mx:codes -->32,896<!-- /zpl:mx:codes --> postal codes). All three countries are fully curated ✅.
 
-Code counts and status, last updated on: **(<!-- zpl:updated -->2026-07-02 17:28:19<!-- /zpl:updated -->)**
+Code counts and status, last updated on: **(<!-- zpl:updated -->2026-12-15 13:37:18<!-- /zpl:updated -->)**
 
 ---
 
@@ -74,6 +74,7 @@ All static methods on `ZipPostLookup` target the built-in US registry. `GetByCod
 | `PlaceName`           | `string`         | Primary place name — city, locality, colonia, or community         |
 | `Timezone`            | `string`         | IANA timezone identifier                                           |
 | `IsDefault`           | `bool`           | `true` if primary entry when multiple place names share a code     |
+| `Country`             | `CountryCode?`   | Country of the entry (set for all built-in data; `null` for custom sources unless they set it) |
 | `Admins`              | `AdminLevel[]`   | Administrative subdivision levels — ordered largest to smallest    |
 | `Admin1`              | `string?`        | Value of the first admin level (state/province/estado name)        |
 | `Admin1Code`          | `string?`        | Code of the first admin level (`"NY"`, `"ON"`, `"JAL"`)            |
@@ -82,7 +83,7 @@ All static methods on `ZipPostLookup` target the built-in US registry. `GetByCod
 | `Admin3`              | `string?`        | Value of the third admin level                                     |
 | `Admin3Code`          | `string?`        | Code of the third admin level                                      |
 | `GetAdmin(levelName)` | `AdminLevel?`    | Lookup by level name or alias, e.g. `GetAdmin("Province")`         |
-| `GetLocalTime()`      | `DateTimeOffset` | Current local time in this entry's timezone                        |
+| `GetLocalTime()`      | `DateTimeOffset` | Current local time in this entry's timezone (throws `TimeZoneNotFoundException` if the entry has no timezone) |
 | `Reason`              | `CodeReason`     | Why this code is flagged — `None`, `Flagged`, `CommonFake`, or `Obsolete` (see [Lookup Exceptions](#lookup-exceptions-opt-in)) |
 
 Administrative subdivisions are stored as an `AdminLevel[]` array (ordered largest to smallest), each with `Value`, `Code`, and `LevelName` (`"State"`, `"Province"`, `"Estado"`). `GetByAdmin` and `GetAdmin` resolve level name aliases from the country schema.
@@ -135,7 +136,7 @@ CodeEntry seeded = ZipPostLookup.GetRandom(new Random(42));
 // Canada
 ZipPostRegistry ca      = ZipPostLookup.CreateRegistry(CountryCode.CA);
 CodeEntry?      toronto = ca.GetByCode("M5V3L9");   // exact LDU
-CodeEntry?      anyLdu  = ca.GetByCode("M5V5Z9");   // resolves via FSA range compression
+CodeEntry?      anyLdu  = ca.GetByCode("A1E 3H0");  // St. John's — resolves via FSA range compression
 IReadOnlyList<CodeEntry> ontario = ca.GetByState("ON");
 IReadOnlyList<CodeEntry> bc      = ca.GetByStateName("British Columbia");
 
@@ -150,6 +151,16 @@ CodeEntry?      montreal = na.GetByCode("H2X1Y6");
 
 // Implicit string conversion
 ZipPostRegistry na2 = ZipPostLookup.CreateRegistry("us", "ca");
+```
+
+> **US + MX in one registry:** both countries use 5-digit codes, and over 14,000 codes exist in
+> both datasets. In a combined registry `GetByCode` returns one country's default for a shared
+> code, so use `GetAllByCode` and filter on `CodeEntry.Country` when it matters.
+> `GetClosest` only ever returns US entries.
+
+```csharp
+ZipPostRegistry usmx = ZipPostLookup.CreateRegistry(CountryCode.US, CountryCode.MX);
+CodeEntry? mexican = usmx.GetAllByCode("01010").FirstOrDefault(e => e.Country == CountryCode.MX);
 ```
 
 ---
@@ -389,12 +400,12 @@ On .NET 8+, all indexes use `FrozenDictionary`. The `.zpi.br` frozen image loads
 | Country |                                        Distinct Codes* | Admin Levels |                Timezones                | Status     |
 |---------|-------------------------------------------------------:|:------------:|:---------------------------------------:|------------|
 | US      |  **<!-- zpl:us:codes -->43,501<!-- /zpl:us:codes -->** |    State     | <!-- zpl:us:tz -->56<!-- /zpl:us:tz --> | ✅ Curated  |
-| CA      | **<!-- zpl:ca:codes -->901,487<!-- /zpl:ca:codes -->** |   Province   | <!-- zpl:ca:tz -->29<!-- /zpl:ca:tz --> | ✅ Curated  |
+| CA      | **<!-- zpl:ca:codes -->901,482<!-- /zpl:ca:codes -->** |   Province   | <!-- zpl:ca:tz -->28<!-- /zpl:ca:tz --> | ✅ Curated  |
 | MX      |  **<!-- zpl:mx:codes -->32,896<!-- /zpl:mx:codes -->** |    Estado    | <!-- zpl:mx:tz -->20<!-- /zpl:mx:tz --> | ✅ Curated  |
 
 \* Distinct codes are the number of unique Zip/Postal codes in the country's set.
 
-Code counts and status, last updated on: **(<!-- zpl:updated -->2026-07-02 17:28:19<!-- /zpl:updated -->)**
+Code counts and status, last updated on: **(<!-- zpl:updated -->2026-12-15 13:37:18<!-- /zpl:updated -->)**
 
 ---
 

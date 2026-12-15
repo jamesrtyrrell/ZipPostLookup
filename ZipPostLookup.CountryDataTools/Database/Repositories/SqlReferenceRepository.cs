@@ -40,6 +40,53 @@ public sealed class SqlReferenceRepository : IReferenceRepository
     /// <inheritdoc/>
     public async Task LoadFromEmbeddedCsvAsync(string countryCode)
     {
+        await using var conn = (SqlConnection)_factory.CreateConnection();
+        var rows = await BuildReferenceRowsAsync(conn, countryCode);
+
+        RunBulkLoad(countryCode, () =>
+            conn.BulkMerge(rows).AlsoBulkMerge(dataRef => dataRef.AdminReferenceList));
+    }
+
+    /// <inheritdoc/>
+    public async Task ReplaceFromEmbeddedCsvAsync(string countryCode)
+    {
+        var countryId = countryCode.ToUpperInvariant();
+
+        await using var conn = (SqlConnection)_factory.CreateConnection();
+
+        // Build (and fully validate) the new rows before touching the table, so a bad CSV
+        // never gets as far as the delete.
+        var rows = await BuildReferenceRowsAsync(conn, countryCode);
+
+        await using var tx = conn.BeginTransaction();
+        try
+        {
+            await conn.ExecuteAsync(
+                CommonQueries.RevokeAllGoldCodesForCountryIfPresent, new { CountryId = countryId }, tx);
+            await conn.ExecuteAsync(
+                CommonQueries.DeleteReferenceData, new { CountryId = countryId }, tx);
+            await conn.ExecuteAsync(
+                CommonQueries.ResetCountryCodeCount, new { CountryId = countryId }, tx);
+
+            RunBulkLoad(countryCode, () =>
+                tx.BulkMerge(rows).AlsoBulkMerge(dataRef => dataRef.AdminReferenceList));
+
+            tx.Commit();
+        }
+        catch
+        {
+            tx.Rollback();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Converts the embedded CSV into <see cref="DataReference"/> rows. Throws if the CSV is
+    /// missing or if any row cannot be converted — a partial reference set is never loaded.
+    /// </summary>
+    private static async Task<List<DataReference>> BuildReferenceRowsAsync(
+        SqlConnection conn, string countryCode)
+    {
         // CountryDataTools is the source of truth — read from its own embedded CSV,
         // not from the ZipPostLookup consumer library.
         var entries = EmbeddedCsvLoader.Load(countryCode);
@@ -57,8 +104,6 @@ public sealed class SqlReferenceRepository : IReferenceRepository
 
         // Resolve admin level PKs so DataReference can store correct FKs into
         // data.reference_admins (AdminLevelId references data.admin_levels PK).
-        await using var conn = (SqlConnection)_factory.CreateConnection();
-
         var adminLevelRows = await SqlMapper.QueryAsync<(int LevelNumber, int AdminLevelId)>(
             conn,
             CommonQueries.GetAdminLevels,
@@ -70,36 +115,66 @@ public sealed class SqlReferenceRepository : IReferenceRepository
         Console.WriteLine($"  Is curated    : {isCurated}");
         Console.WriteLine($"  Admin levels  : {adminLevelIds.Count} found in data.admin_levels");
 
-        var dataRangeList = new List<DataReference>();
+        var rows = new List<DataReference>(entries.Count);
+        var failures = new List<string>();
 
-        foreach (var entry in entries)
+        foreach (var csvRow in entries)
         {
             try
             {
-                var newDataRange = new DataReference(countryCode, entry, isCurated, adminLevelIds);
-                dataRangeList.Add(newDataRange);
+                var row = new DataReference(countryCode, csvRow.Entry, isCurated, adminLevelIds)
+                {
+                    // Restore the curation state the reference archive carries instead of
+                    // resetting it: without coordinates no code re-qualifies for gold, and
+                    // without AltNameOf every alias row comes back as an ordinary place name.
+                    Lat       = csvRow.Lat,
+                    Lng       = csvRow.Lng,
+                    AltNameOf = csvRow.AltNameOf,
+                };
+                row.TimezoneChecked = csvRow.TimezoneChecked ?? row.TimezoneChecked;
+                row.NameChecked     = csvRow.NameChecked ?? row.NameChecked;
+                row.Flagged         = csvRow.Flagged ?? row.Flagged;
+                rows.Add(row);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error processing entry {entry.ZpCode} for country '{countryCode}': {ex.Message}");
+                failures.Add($"{csvRow.Entry.ZpCode}: {ex.Message}");
             }
         }
 
-        if (!dataRangeList.Any())
+        if (failures.Count > 0)
         {
-            Console.WriteLine($"No entries found for country '{countryCode}'.");
-            return;
+            const int maxShown = 10;
+            foreach (var failure in failures.Take(maxShown))
+            {
+                Console.WriteLine($"  Error processing entry {failure}");
+            }
+
+            if (failures.Count > maxShown)
+            {
+                Console.WriteLine($"  … and {failures.Count - maxShown:N0} more.");
+            }
+
+            throw new InvalidOperationException(
+                $"{failures.Count:N0} of {entries.Count:N0} CSV entries for '{countryCode}' could not be " +
+                "converted; nothing was loaded. Fix the source CSV and re-run.");
         }
 
         // Enforce the lat/lng pairing rule: a row may never persist one coordinate
         // without the other (both are blanked to "---" if the pair is incomplete).
-        foreach (var dataRange in dataRangeList)
-            dataRange.NormalizeCoordinatePair();
+        foreach (var row in rows)
+        {
+            row.NormalizeCoordinatePair();
+        }
 
+        return rows;
+    }
+
+    private static void RunBulkLoad(string countryCode, Action bulkLoad)
+    {
         try
         {
-            conn.BulkMerge(dataRangeList)
-                .AlsoBulkMerge(dataRef => dataRef.AdminReferenceList);
+            bulkLoad();
         }
         catch (SqlException sqlEx)
         {
@@ -116,9 +191,6 @@ public sealed class SqlReferenceRepository : IReferenceRepository
             Console.WriteLine($"Failed to load CSV data for {countryCode}. Error: {ex.Message}");
             throw;
         }
-
-
-
     }
 
     /// <inheritdoc/>

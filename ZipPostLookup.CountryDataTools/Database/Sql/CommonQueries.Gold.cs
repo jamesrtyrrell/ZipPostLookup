@@ -126,6 +126,13 @@ public static partial class CommonQueries
     public static readonly string RevokeAllGoldCodesForCountry =
         @"DELETE FROM data.GoldCode WHERE CountryId = @CountryId";
 
+    // Same as RevokeAllGoldCodesForCountry, but a no-op when data.GoldCode has not been migrated
+    // yet. Lets importref --force run the revoke inside its transaction without a missing-table
+    // error aborting the batch (deferred name resolution: the DELETE only compiles if reached).
+    public static readonly string RevokeAllGoldCodesForCountryIfPresent =
+        @"IF OBJECT_ID('data.GoldCode') IS NOT NULL
+              DELETE FROM data.GoldCode WHERE CountryId = @CountryId";
+
     // Bulk-certify all eligible codes for a country in one pass.
     // Inserts into data.GoldCode every distinct ZpCode that passes all four gold conditions
     // and is not already present. Safe to re-run — duplicate-protected by NOT EXISTS guard.

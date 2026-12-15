@@ -117,7 +117,7 @@ internal sealed class BuiltInDataSource : ICodeDataSource
 
             try
             {
-                entry = ParseLine(line, levelNames, tzIndex, adminIndex);
+                entry = ParseLine(line, _country, levelNames, tzIndex, adminIndex);
             }
             catch (Exception ex)
             {
@@ -191,6 +191,7 @@ internal sealed class BuiltInDataSource : ICodeDataSource
 
     private static CodeEntry? ParseLine(
         string line,
+        CountryCode country,
         string[] levelNames,
         string[]? tzIndex,
         (string Code, string Name)[]? adminIndex)
@@ -200,11 +201,11 @@ internal sealed class BuiltInDataSource : ICodeDataSource
         // ── Optimised 6-column indexed format ─────────────────────────────────
         if (tzIndex != null)
         {
-            return ParseIndexedLine(fields, levelNames, tzIndex, adminIndex);
+            return ParseIndexedLine(fields, country, levelNames, tzIndex, adminIndex);
         }
 
         // ── Standard 8-column format ──────────────────────────────────────────
-        return ParseStandardLine(fields, levelNames);
+        return ParseStandardLine(fields, country, levelNames);
     }
 
     /// <summary>
@@ -218,6 +219,7 @@ internal sealed class BuiltInDataSource : ICodeDataSource
     /// </summary>
     private static CodeEntry? ParseIndexedLine(
         List<string> fields,
+        CountryCode country,
         string[] levelNames,
         string[] tzIndex,
         (string Code, string Name)[]? adminIndex)
@@ -278,7 +280,10 @@ internal sealed class BuiltInDataSource : ICodeDataSource
             Timezone:  timezone,
             IsDefault: isDefault,
             Admins:    admins,
-            Reason:    reason);
+            Reason:    reason)
+        {
+            Country = country,
+        };
     }
 
     /// <summary>
@@ -291,7 +296,7 @@ internal sealed class BuiltInDataSource : ICodeDataSource
     /// admin pairs start at [6].  6 or 7 columns means no lat/lng, admin pairs start at [4].
     /// </summary>
     private static CodeEntry? ParseStandardLine(
-        List<string> fields, string[] levelNames)
+        List<string> fields, CountryCode country, string[] levelNames)
     {
         if (fields.Count < 6)
         {
@@ -341,7 +346,10 @@ internal sealed class BuiltInDataSource : ICodeDataSource
             Timezone:  timezone,
             IsDefault: isDefault,
             Admins:    adminList.ToArray(),
-            Reason:    reason);
+            Reason:    reason)
+        {
+            Country = country,
+        };
     }
 
     // =========================================================================

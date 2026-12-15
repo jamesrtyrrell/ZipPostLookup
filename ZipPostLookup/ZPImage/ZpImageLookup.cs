@@ -194,10 +194,31 @@ public sealed class ZpImageLookup : IZipPostLookup
     {
         if (code == null) { return null;}
 
+        var hit = FindByCode(code);
+
+        if (hit != null && _throwReasonExceptions)
+        {
+            ThrowIfFlagged(hit);
+        }
+
+        if (hit == null && _throwReasonExceptions && !IsWellFormedCode(code))
+        {
+            throw new BadlyFormattedCodeException(code);
+        }
+
+        return hit;
+    }
+
+    /// <summary>
+    /// Exact → normalised → range lookup with no reason-exception handling. Shared by
+    /// <see cref="GetByCode"/> and the batch path, which (like <see cref="ZipPostRegistry"/>)
+    /// never throws reason exceptions.
+    /// </summary>
+    private CodeEntry? FindByCode(string code)
+    {
         var hit = _reader.GetByCodeExact(code);
         if (hit != null)
         {
-            if (_throwReasonExceptions) ThrowIfFlagged(hit);
             return hit;
         }
 
@@ -210,26 +231,12 @@ public sealed class ZpImageLookup : IZipPostLookup
                 hit = _reader.GetByCodeExact(normalized);
                 if (hit != null)
                 {
-                    if (_throwReasonExceptions) ThrowIfFlagged(hit);
                     return hit;
                 }
             }
         }
 
-        var range = _reader.GetByRange(code);
-
-        if (range != null)
-        {
-            if (_throwReasonExceptions) ThrowIfFlagged(range);
-            return range;
-        }
-
-        if (_throwReasonExceptions && !IsWellFormedCode(code))
-        {
-            throw new BadlyFormattedCodeException(code);
-        }
-
-        return null;
+        return GetByRangeNormalized(code);
     }
 
     /// <inheritdoc/>
@@ -266,7 +273,7 @@ public sealed class ZpImageLookup : IZipPostLookup
             }
         }
 
-        var range = _reader.GetAllByRange(code);
+        var range = GetAllByRangeNormalized(code);
 
         if (range != null)
         {
@@ -290,6 +297,36 @@ public sealed class ZpImageLookup : IZipPostLookup
 
     /// <inheritdoc/>
     public IReadOnlyList<CodeEntry> GetAllByZip(string zip) => GetAllByCode(zip);
+
+    // Range fallback on the normalised form, only for input a rule accepts — mirrors
+    // ZipPostRegistry.NormalizeAndLookup so the two lookups stay in parity.
+    private CodeEntry? GetByRangeNormalized(string code)
+    {
+        foreach (var rule in _rules)
+        {
+            var normalized = rule.Normalize(code);
+            if (rule.Validate(normalized) && _reader.GetByRange(normalized) is { } hit)
+            {
+                return hit;
+            }
+        }
+
+        return null;
+    }
+
+    private IReadOnlyList<CodeEntry>? GetAllByRangeNormalized(string code)
+    {
+        foreach (var rule in _rules)
+        {
+            var normalized = rule.Normalize(code);
+            if (rule.Validate(normalized) && _reader.GetAllByRange(normalized) is { } hits)
+            {
+                return hits;
+            }
+        }
+
+        return null;
+    }
 
     // =========================================================================
     // Closest (US)
@@ -396,7 +433,7 @@ public sealed class ZpImageLookup : IZipPostLookup
         var results = new Dictionary<string, CodeEntry?>(batch.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var code in batch)
         {
-            results[code] = GetByCode(code);
+            results[code] = FindByCode(code);
         }
 
         return results;

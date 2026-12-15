@@ -189,10 +189,11 @@ public sealed class ZipPostRegistry : IZipPostLookup
         _rangeIndex = rangeIndex;
         _rules = MergeRules(rules);
 
-        // Sorted int array of US zip codes for O(log n) GetClosest
-        _sortedUsZipInts = byCode.Keys
-            .Where(z => z.Length == 5 && IsAllDigits(z))
-            .Select(z => int.Parse(z))
+        // Sorted int array of US zip codes for O(log n) GetClosest. MX codes are also 5 digits, so
+        // only codes with a US (or country-less custom) entry are included.
+        _sortedUsZipInts = byCode
+            .Where(kv => kv.Key.Length == 5 && IsAllDigits(kv.Key) && FirstClosestCandidate(kv.Value) != null)
+            .Select(kv => int.Parse(kv.Key))
             .OrderBy(z => z)
             .ToArray();
     }
@@ -426,8 +427,20 @@ public sealed class ZipPostRegistry : IZipPostLookup
             }
         }
 
-        // Range fallback for compressed codes (e.g. CA)
-        return LookupByRange(input);
+        // Range fallback for compressed codes (e.g. CA). Uses the normalised form so "A1E 1A1"
+        // matches like "A1E1A1", and only for input a rule accepts, so junk such as "A1E1!!"
+        // cannot hit a range row on its FSA prefix alone.
+        foreach (var rule in _rules)
+        {
+            var normalized = rule.Normalize(input);
+
+            if (rule.Validate(normalized) && LookupByRange(normalized) is { } ranged)
+            {
+                return ranged;
+            }
+        }
+
+        return null;
     }
 
     private List<CodeEntry>? LookupByRange(string input)
@@ -533,10 +546,10 @@ public sealed class ZipPostRegistry : IZipPostLookup
                 nameof(zip));
         }
 
-        // Fast path — exact match
-        if (_byCode.TryGetValue(zip, out var exact))
+        // Fast path — exact match (US entries only; a US+MX registry can hold both under one code)
+        if (_byCode.TryGetValue(zip, out var exact) && FirstClosestCandidate(exact) is { } exactUs)
         {
-            return exact[0];
+            return exactUs;
         }
 
         if (_sortedUsZipInts.Length == 0)
@@ -575,7 +588,25 @@ public sealed class ZipPostRegistry : IZipPostLookup
         }
 
         var bestZip = bestKey.ToString("D5");
-        return _byCode.TryGetValue(bestZip, out var entries) ? entries[0] : null;
+        return _byCode.TryGetValue(bestZip, out var entries) ? FirstClosestCandidate(entries) : null;
+    }
+
+    /// <summary>
+    /// First entry in a posting list that GetClosest may return: a US entry, or one from a custom
+    /// source that does not set <see cref="CodeEntry.Country"/>. Default entries sort first, so
+    /// this is the US default when one exists.
+    /// </summary>
+    private static CodeEntry? FirstClosestCandidate(List<CodeEntry> entries)
+    {
+        foreach (var entry in entries)
+        {
+            if (entry.Country is null || entry.Country == CountryCode.US)
+            {
+                return entry;
+            }
+        }
+
+        return null;
     }
 
     /// <inheritdoc/>

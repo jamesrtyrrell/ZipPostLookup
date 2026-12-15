@@ -114,8 +114,16 @@ public static class ImportReferenceDataCommand
             return 1;
         }
 
-        
-        await dataService.MergeDataRecordsAsync([new DataCountryInfo(country)]);
+        try
+        {
+            await dataService.MergeDataRecordsAsync([new DataCountryInfo(country)]);
+        }
+        catch (Exception ex)
+        {
+            await Console.Error.WriteLineAsync($"  ✗ data.country_info upsert failed for {countryCode}: {ex.Message}");
+            return 1;
+        }
+
         Console.WriteLine($"  ✓ data.country_info upserted for {countryCode}");
         Console.WriteLine($"    Name    : {country.CountryName}");
         Console.WriteLine($"    Regex   : {country.CodeRegex ?? "(none)"}");
@@ -150,19 +158,8 @@ public static class ImportReferenceDataCommand
             return 0;
         }
 
-        if (hasData && force)
-        {
-            Console.WriteLine($"  --force: clearing existing data.reference rows for {countryCode}…");
-            await db.Reference.DeleteAllAsync(countryCode);
-            Console.WriteLine($"  Existing rows cleared.");
-            using (var goldConn = db.GetFactory().CreateConnection())
-            {
-                if (await GoldCertifier.TryRevokeAllAsync(goldConn, countryCode))
-                    Console.WriteLine($"  Gold certifications cleared.");
-            }
-        }
-
-        // Check that a reference CSV exists on disk before attempting the load
+        // Check that a reference CSV exists on disk before attempting the load — and before the
+        // --force path deletes anything, so a missing CSV can never leave the table empty.
         bool csvExists = BuiltInCsvExists(countryCode);
         if (!csvExists)
         {
@@ -179,8 +176,18 @@ public static class ImportReferenceDataCommand
             return 1;
         }
 
-        Console.WriteLine($"  Loading reference CSV (tar.gz) into data.reference…");
-        await db.Reference.LoadFromEmbeddedCsvAsync(countryCode);
+        if (hasData && force)
+        {
+            // Revoke gold, delete, and reload in one transaction: on any failure the existing
+            // rows and certifications are rolled back untouched.
+            Console.WriteLine($"  --force: replacing data.reference rows and gold certifications for {countryCode} (one transaction)…");
+            await db.Reference.ReplaceFromEmbeddedCsvAsync(countryCode);
+        }
+        else
+        {
+            Console.WriteLine($"  Loading reference CSV (tar.gz) into data.reference…");
+            await db.Reference.LoadFromEmbeddedCsvAsync(countryCode);
+        }
 
         var count = await db.Reference.GetCountAsync(countryCode);
         Console.WriteLine($"  ✓ data.reference: {count:N0} rows loaded for {countryCode}");

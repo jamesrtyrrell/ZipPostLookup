@@ -2,6 +2,8 @@
 using System.Text.Json;
 using ZipPostLookup.Core;
 using ZipPostLookup.CountryDataTools.Models.Dbo;
+using ZipPostLookup.CountryDataTools.Models.Dsv;
+using ZipPostLookup.CountryDataTools.Models.Enums;
 using ZipPostLookup.CountryDataTools.Models.Json;
 
 namespace ZipPostLookup.CountryDataTools.Dsv;
@@ -17,8 +19,9 @@ namespace ZipPostLookup.CountryDataTools.Dsv;
 /// schema (<c>{cc}_info.json</c>) is still read from the embedded resource.</para>
 ///
 /// CSV format (ReferenceDataCSV — PascalCase headers):
-///   Code,Name,Timezone,IsDefault,Lat,Lng,Admin1,Admin1Code,TimezoneChecked,NameChecked
-///   "T0A 1A0","Abee","America/Edmonton",true,"54.23","-113.45","Alberta","AB",true,true
+///   ZpCode,PlaceName,Timezone,IsDefault,Lat,Lng,Admin1,Admin1Code,TimezoneChecked,NameChecked,AltNameOf,Flagged
+///   "T0A 1A0","Abee","America/Edmonton",true,"54.23","-113.45","Alberta","AB",true,true,"",0
+/// (older archives use Code/Name and stop at NameChecked or AltNameOf; missing columns are optional)
 ///
 /// Column discovery is header-based so new columns (TimezoneChecked, NameChecked,
 /// Admin2, Admin2Code, ...) are handled correctly without positional assumptions.
@@ -48,13 +51,14 @@ internal static class EmbeddedCsvLoader
     }
 
     /// <summary>
-    /// Loads all <see cref="CodeEntry"/> records from the embedded CSV
-    /// for <paramref name="countryCode"/>.
+    /// Loads every row of the reference CSV for <paramref name="countryCode"/>, including the
+    /// curation columns (Lat/Lng, TimezoneChecked, NameChecked, AltNameOf, Flagged) that
+    /// <c>export --target ref</c> writes, so a re-import restores them.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// Thrown when no embedded CSV is found for the given country code.
     /// </exception>
-    public static IReadOnlyList<CodeEntry> Load(string countryCode)
+    public static IReadOnlyList<ReferenceCsvRow> Load(string countryCode)
     {
         var cc = countryCode.ToLowerInvariant();
         var fileName = $"{cc}.csv";
@@ -75,7 +79,7 @@ internal static class EmbeddedCsvLoader
 
         var columnIndex = ParseHeader(headerLine);
 
-        var entries = new List<CodeEntry>();
+        var entries = new List<ReferenceCsvRow>();
         string? line;
         int lineNumber = 1;
 
@@ -88,7 +92,7 @@ internal static class EmbeddedCsvLoader
                 continue;
             }
 
-            CodeEntry? entry;
+            ReferenceCsvRow? entry;
 
             try
             {
@@ -155,7 +159,7 @@ internal static class EmbeddedCsvLoader
 
         for (var i = 0; i < fields.Count; i++)
         {
-            var colName = Unquote(fields[i]).Trim();
+            var colName = Unquote(fields[i]).Trim().TrimStart('\uFEFF');
             if (!string.IsNullOrEmpty(colName))
             {
                 map[colName] = i;
@@ -259,7 +263,7 @@ internal static class EmbeddedCsvLoader
     // CSV row parsing — header-driven, not positional
     // -------------------------------------------------------------------------
 
-    private static CodeEntry? ParseLine(
+    private static ReferenceCsvRow? ParseLine(
         string line,
         Dictionary<string, int> col,
         string[] levelNames)
@@ -272,11 +276,15 @@ internal static class EmbeddedCsvLoader
                 ? Unquote(fields[idx])
                 : "";
 
-        var code     = Field("Code");
-        var name     = Field("Name");
+        // `export --target ref` writes ZpCode/PlaceName headers; older reference CSVs use Code/Name.
+        // Reading only the old names made every row parse as empty, so importref loaded nothing.
+        var code     = col.ContainsKey("ZpCode") ? Field("ZpCode") : Field("Code");
+        var name     = col.ContainsKey("PlaceName") ? Field("PlaceName") : Field("Name");
         var timezone = Field("Timezone");
 
-        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(timezone))
+        // Only a missing code skips the row. A blank timezone is real curation state (e.g. rows
+        // flagged for review) — skipping it silently dropped those rows from every re-import.
+        if (string.IsNullOrWhiteSpace(code))
         {
             return null;
         }
@@ -306,13 +314,49 @@ internal static class EmbeddedCsvLoader
             levelIndex++;
         }
 
-        return new CodeEntry(
+        var entry = new CodeEntry(
             ZpCode:    code,
             PlaceName: name,
             Timezone:  timezone,
             IsDefault: isDefault,
             Admins:    adminList.ToArray());
+
+        // Curation columns written by `export --target ref`. Absent columns fall back to the
+        // caller's defaults (no coordinates; checked flags from the country's curation state).
+        bool? OptionalBool(string column) =>
+            col.ContainsKey(column) && bool.TryParse(Field(column), out var value) ? value : null;
+
+        string CoordOrMissing(string column) =>
+            Field(column) is { Length: > 0 } value ? value : MissingValue;
+
+        var altNameOf = Field("AltNameOf");
+
+        // Flagged is the DataFlagReasonType int. An unknown value fails the load rather than
+        // silently un-flagging the row.
+        DataFlagReasonType? flagged = null;
+        if (col.ContainsKey("Flagged") && Field("Flagged") is { Length: > 0 } flaggedText)
+        {
+            if (!int.TryParse(flaggedText, out var flaggedValue) ||
+                !Enum.IsDefined(typeof(DataFlagReasonType), flaggedValue))
+            {
+                throw new FormatException($"Flagged value '{flaggedText}' is not a DataFlagReasonType.");
+            }
+
+            flagged = (DataFlagReasonType)flaggedValue;
+        }
+
+        return new ReferenceCsvRow(
+            Entry:           entry,
+            Lat:             CoordOrMissing("Lat"),
+            Lng:             CoordOrMissing("Lng"),
+            TimezoneChecked: OptionalBool("TimezoneChecked"),
+            NameChecked:     OptionalBool("NameChecked"),
+            AltNameOf:       string.IsNullOrWhiteSpace(altNameOf) || altNameOf == MissingValue ? null : altNameOf,
+            Flagged:         flagged);
     }
+
+    // The reference CSV's marker for a missing value.
+    private const string MissingValue = "---";
 
     // -------------------------------------------------------------------------
     // CSV helpers

@@ -9,8 +9,10 @@ namespace ZipPostLookup.CountryDataTools.Commands.Handlers;
 /// Orchestrates a full end-to-end export pipeline for all pipeline countries (US, CA, MX).
 ///
 /// Steps run in sequence:
-///   1. export --target ref --all --curated-only
-///      Back up the source-of-truth reference CSVs to CountryDataTools/Data/{cc}/.
+///   1. export --target ref --all
+///      Back up the source-of-truth reference CSVs to CountryDataTools/Data/{cc}/. This is the
+///      full table (uncurated, flagged and alias rows included) because importref rebuilds the
+///      working DB from it; a curated-only backup would drop every flagged and uncurated row.
 ///   2. export --all --curated-only
 ///      Export optimised main CSV + ZPI binary to ZipPostLookup/Data/{cc}/.
 ///
@@ -29,8 +31,8 @@ public static class SnapshotCommand
 
         Console.WriteLine();
         Console.WriteLine("  Snapshot will run the following steps:");
-        Console.WriteLine("    1. export --target ref --all --curated-only");
-        Console.WriteLine("       Back up source-of-truth reference CSVs for US, CA, MX.");
+        Console.WriteLine("    1. export --target ref --all");
+        Console.WriteLine("       Back up the full source-of-truth reference CSVs for US, CA, MX.");
         Console.WriteLine("    2. export --all --curated-only");
         Console.WriteLine("       Export main CSV + ZPI to ZipPostLookup/Data/ for US, CA, MX.");
         Console.WriteLine();
@@ -55,9 +57,9 @@ public static class SnapshotCommand
         }
 
         // ── Step 1: back up source-of-truth reference CSVs ───────────────────
-        PrintStepHeader(1, 2, "export --target ref --all --curated-only");
+        PrintStepHeader(1, 2, "export --target ref --all");
 
-        var refResult = await ExportReferenceCommand.RunAllRefExportAsync(db, curatedOnly: true);
+        var refResult = await ExportReferenceCommand.RunAllRefExportAsync(db, curatedOnly: false);
 
         if (refResult != 0)
         {
@@ -65,7 +67,7 @@ public static class SnapshotCommand
                 "export --target ref --all failed.",
                 [
                     "  · Verify the DB is running : countrydatatools db status",
-                    "  · Re-run per country       : countrydatatools export --target ref --country XX --curated-only",
+                    "  · Re-run per country       : countrydatatools export --target ref --country XX",
                 ]);
         }
 
@@ -111,7 +113,7 @@ public static class SnapshotCommand
             Usage: countrydatatools snapshot [--yes]
 
               Runs the full export pipeline for all countries (US, CA, MX) in sequence:
-                1. export --target ref --all --curated-only   (source-of-truth backup)
+                1. export --target ref --all                  (full source-of-truth backup)
                 2. export --all --curated-only               (main CSV + ZPI images)
 
               --yes   Skip the interactive confirmation prompt (for scripted / CI use).

@@ -62,6 +62,18 @@ public sealed record CodeEntry(
     CodeReason Reason = CodeReason.None
 )
 {
+    /// <summary>
+    /// The country this entry belongs to, e.g. <see cref="CountryCode.US"/>. Set for every
+    /// built-in entry (CSV registry and binary image); <c>null</c> for entries from a custom
+    /// <see cref="ICodeDataSource"/> unless that source sets it.
+    /// </summary>
+    /// <remarks>
+    /// US and MX codes share the same 5-digit shape, so a registry built from both can hold two
+    /// countries' entries under one code. Use <see cref="ZipPostRegistry.GetAllByCode"/> and
+    /// filter on this property to pick the country you want.
+    /// </remarks>
+    public CountryCode? Country { get; init; }
+
     // -------------------------------------------------------------------------
     // Convenience properties for common admin levels
     // -------------------------------------------------------------------------
@@ -140,12 +152,24 @@ public sealed record CodeEntry(
     /// entry's IANA timezone.
     /// </returns>
     /// <exception cref="TimeZoneNotFoundException">
-    /// Thrown if the IANA timezone identifier is not recognised by the current platform.
+    /// Thrown if this entry has no timezone (blank or the <c>"---"</c> missing-value marker), or if
+    /// the IANA timezone identifier is not recognised by the current platform.
     /// </exception>
-    public DateTimeOffset GetLocalTime() =>
-        TimeZoneInfo.ConvertTime(
+    public DateTimeOffset GetLocalTime()
+    {
+        if (string.IsNullOrWhiteSpace(Timezone) || Timezone == MissingValue)
+        {
+            throw new TimeZoneNotFoundException(
+                $"Postal code '{ZpCode}' ({PlaceName}) has no timezone in its data, so its local time is unknown.");
+        }
+
+        return TimeZoneInfo.ConvertTime(
             DateTimeOffset.UtcNow,
             TimeZoneInfo.FindSystemTimeZoneById(Timezone));
+    }
+
+    // The CSV data contract's marker for a missing value (see BuiltInDataSource).
+    private const string MissingValue = "---";
 
     /// <summary>
     /// Returns a human-readable summary, e.g.

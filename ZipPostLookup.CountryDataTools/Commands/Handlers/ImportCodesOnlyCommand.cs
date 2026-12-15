@@ -121,14 +121,16 @@ public static class ImportCodesOnlyCommand
         }).ToList();
 
         // --- 6. Merge reference rows via the data service ---
-        var ok = await AnsiConsole.Status()
-            .StartAsync(
-                $"Merging {rows.Count:N0} uncurated reference rows…",
-                async _ => await db.Data.MergeDataRecordsAsync(rows));
-
-        if (!ok)
+        try
         {
-            await Console.Error.WriteLineAsync("  ✗ Merge failed — see error above.");
+            await AnsiConsole.Status()
+                .StartAsync(
+                    $"Merging {rows.Count:N0} uncurated reference rows…",
+                    async _ => await db.Data.MergeDataRecordsAsync(rows));
+        }
+        catch (Exception ex)
+        {
+            await Console.Error.WriteLineAsync($"  ✗ Merge failed: {ex.Message}");
             return 1;
         }
 

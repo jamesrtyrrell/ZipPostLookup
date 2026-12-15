@@ -42,6 +42,7 @@ public interface IDataServices
     /// Single-item saves: wrap in a list — MergeDataRecordsAsync([myRecord]).
     /// Associated CommonQueries: UpsertCountryInfo, UpdateCountryCuration, UpdateReferenceNameChecked,
     /// UpdateReferenceTimezoneBatch, UpdateReferenceNameCheckedBatch.
+    /// Throws on failure (SQL errors, Dapper Plus licence errors) — it never reports failure silently.
     /// </summary>
-    Task<bool> MergeDataRecordsAsync(List<IDataSchema> dataRecords);
+    Task MergeDataRecordsAsync(List<IDataSchema> dataRecords);
 }

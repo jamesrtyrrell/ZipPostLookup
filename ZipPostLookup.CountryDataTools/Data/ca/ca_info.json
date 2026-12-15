@@ -13,11 +13,11 @@
     }
   ],
   "NameLabel": "Place",
-  "CodeCount": 901487,
+  "CodeCount": 901482,
   "CodeRanges": true,
   "Curated": true,
   "CurationStatus": "Curated",
-  "LastUpdated": "2026-07-02",
+  "LastUpdated": "2026-12-15",
   "CodeFormat": "A1A 1A1",
   "CodeRegex": "^[A-Z]\\d[A-Z] \\d[A-Z]\\d$",
   "Description": "Canadian provinces and territories with postal abbreviations and capitals.",
@@ -110,8 +110,8 @@
       "Name": "Alberta",
       "Code": "AB",
       "Capital": "Edmonton",
-      "ZipCount": 92790,
-      "NameCount": 93773
+      "ZipCount": 92785,
+      "NameCount": 93767
     },
     {
       "Type": "province",

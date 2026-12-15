@@ -82,9 +82,26 @@ public static class CdtDbIntegrityCommand
 
         if (all)
             return await CountryRunner.ForEachWithRuleAsync(async cc =>
-                (await RunForCountryAsync(db, cc.ToUpperInvariant(), null)).ExitCode);
+                (await RunForCountryAsync(db, cc.ToUpperInvariant(), PerCountryOutput(output, cc))).ExitCode);
 
         return (await RunForCountryAsync(db, country.ToUpperInvariant(), output)).ExitCode;
+    }
+
+    /// <summary>
+    /// The <c>--output</c> value for one country of an <c>--all</c> run. A folder is passed through
+    /// (each country gets its default file name inside it); a file path gets the country code
+    /// inserted before the extension so the three reports do not overwrite each other.
+    /// </summary>
+    internal static string? PerCountryOutput(string? output, string cc)
+    {
+        if (string.IsNullOrWhiteSpace(output) || Directory.Exists(output) || Path.EndsInDirectorySeparator(output))
+        {
+            return output;
+        }
+
+        var dir  = Path.GetDirectoryName(output) ?? "";
+        var name = $"{Path.GetFileNameWithoutExtension(output)}-{cc.ToLowerInvariant()}{Path.GetExtension(output)}";
+        return Path.Combine(dir, name);
     }
 
     // ── Per-country run ────────────────────────────────────────────────────────
@@ -230,13 +247,19 @@ public static class CdtDbIntegrityCommand
         PrintSummaryTable(cc, results);
 
         // ── Write report ──────────────────────────────────────────────────────
+        // No --output → DataAnalysis/; an existing folder (or a path ending in a separator) →
+        // the default file name inside it; anything else is the report file itself.
+        var defaultName = $"{cc.ToLowerInvariant()}-db-integrity-{DateTime.UtcNow:yyyyMMdd}.md";
         if (string.IsNullOrWhiteSpace(output))
         {
-            var dir = Path.Combine(Directory.GetCurrentDirectory(), "DataAnalysis");
-            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-            output = Path.Combine(dir,
-                $"{cc.ToLowerInvariant()}-db-integrity-{DateTime.UtcNow:yyyyMMdd}.md");
+            output = Path.Combine(Directory.GetCurrentDirectory(), "DataAnalysis", defaultName);
         }
+        else if (Directory.Exists(output) || Path.EndsInDirectorySeparator(output))
+        {
+            output = Path.Combine(output, defaultName);
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
 
         var report = BuildMarkdownReport(cc, results);
         await File.WriteAllTextAsync(output, report);
@@ -621,6 +644,7 @@ public static class CdtDbIntegrityCommand
 
               --country XX   Country code (US, CA, MX).  Default: US
               --all          Run for all three countries in sequence.
-              --output path  Write report to this path instead of DataAnalysis/.
+              --output path  Write report to this file or folder instead of DataAnalysis/.
+                             With --all, a file path gets -us/-ca/-mx added before the extension.
             """);
 }

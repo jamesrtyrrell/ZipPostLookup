@@ -127,9 +127,9 @@ public class DataServices : IDataServices
     /// Associated CommonQueries: UpsertCountryInfo, UpdateCountryCuration, UpdateReferenceNameChecked,
     /// UpdateReferenceTimezoneBatch, UpdateReferenceNameCheckedBatch
     /// </summary>
-    public async Task<bool> MergeDataRecordsAsync(List<IDataSchema> dataRecords)
+    public async Task MergeDataRecordsAsync(List<IDataSchema> dataRecords)
     {
-        if (dataRecords.Count == 0) { return true; }
+        if (dataRecords.Count == 0) { return; }
 
         // Enforce the lat/lng pairing rule on every reference row before it is written:
         // a row may never persist one coordinate without the other.
@@ -137,17 +137,9 @@ public class DataServices : IDataServices
             if (record is DataReference reference)
                 reference.NormalizeCoordinatePair();
 
+        // Failures propagate. This used to print and return false, which hid real errors — an
+        // expired Dapper Plus trial made every write fail while callers carried on as if saved.
         await using var conn = (SqlConnection)_factory.CreateConnection();
-        try
-        {
-            await conn.BulkMergeAsync<IDataSchema>(dataRecords);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            var type = dataRecords.First().GetType();
-            Console.WriteLine($"Error merging {type.Name}: {ex.Message}");
-        }
-        return false;   
+        await conn.BulkMergeAsync<IDataSchema>(dataRecords);
     }
 }

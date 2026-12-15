@@ -69,6 +69,13 @@ internal sealed class ZpImageReader
     private readonly bool _u32NameIndex;
     private readonly int  _recordBytes;
 
+    // The writer places the tz/admin/flags/reason bytes straight after the nameIndex, so in a u32
+    // image they sit 2 bytes later than the u16 offsets in ZpImageFormat (4..7 instead of 2..5).
+    private readonly int  _fieldShift;
+
+    // Stamped onto every materialised CodeEntry so image entries carry Country like CSV ones.
+    private readonly CountryCode? _countryCode;
+
     // Lazily-built auxiliary indexes (only the primary code index is needed up front).
     private Dictionary<string, List<int>>? _nameIndex;
     private Dictionary<string, List<int>>? _rangeByFsa;
@@ -96,6 +103,7 @@ internal sealed class ZpImageReader
         _levelName     = string.IsNullOrEmpty(levelName) ? "Admin1" : levelName;
         _u32NameIndex  = u32NameIndex;
         _recordBytes   = u32NameIndex ? RecordBytesU32 : RecordBytes;
+        _fieldShift    = _recordBytes - RecordBytes;
 
         if (image.Length < HeaderBytes || !image.AsSpan(0, 4).SequenceEqual(Magic))
         {
@@ -111,9 +119,18 @@ internal sealed class ZpImageReader
         }
 
         Country      = ReadCountry(8);
+        _countryCode = string.IsNullOrWhiteSpace(Country) ? null : new CountryCode(Country);
         _exactCount  = (int)ReadU32(12);
         _recordCount = (int)ReadU32(16);
         var sectionCount = ReadU16(28);
+
+        // The section table is read before the opt-in Validate() pass, so bound it here: a
+        // truncated or hostile header must fail as InvalidDataException, not an index error.
+        if (HeaderBytes + (long)sectionCount * SectionEntryBytes > image.Length)
+        {
+            throw new InvalidDataException(
+                $"ZP image section table ({sectionCount} entries) runs past the end of the {image.Length:N0}-byte image.");
+        }
 
         var tablePos = HeaderBytes;
         for (var i = 0; i < sectionCount; i++)
@@ -203,9 +220,18 @@ internal sealed class ZpImageReader
         // into an exactly-sized array.  No MemoryStream, no ToArray() copy.
         Span<byte> sizeBuf = stackalloc byte[4];
         compressed.ReadExactly(sizeBuf);
-        var uncompressedSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(sizeBuf);
+        var uncompressedSize = BinaryPrimitives.ReadUInt32LittleEndian(sizeBuf);
 
-        var image = GC.AllocateUninitializedArray<byte>(uncompressedSize);
+        // The prefix is untrusted: bound it before allocating, so a corrupt or hostile file
+        // cannot request a multi-GB buffer. Checked on every load (validate or not) — it is free.
+        if (uncompressedSize < HeaderBytes || uncompressedSize > MaxUncompressedBytes)
+        {
+            throw new InvalidDataException(
+                $"ZP image declares an uncompressed size of {uncompressedSize:N0} bytes, outside the " +
+                $"supported range {HeaderBytes}–{MaxUncompressedBytes:N0}. The file is corrupt or not a ZP image.");
+        }
+
+        var image = GC.AllocateUninitializedArray<byte>((int)uncompressedSize);
         using var brotli = new BrotliStream(compressed, CompressionMode.Decompress);
         brotli.ReadExactly(image);
 
@@ -509,9 +535,12 @@ internal sealed class ZpImageReader
         var admins    = _adminLevels[_image[entry + DirInlineAdminOffset]];
         var isDefault = (fr & DirInlineDefault) != 0;
         // Reason is not inlined in the directory entry — read from the record (one cheap byte access).
-        var reason    = (CodeReason)_image[_recordsBase + recordId * _recordBytes + RecordReasonOffset];
+        var reason    = (CodeReason)_image[_recordsBase + recordId * _recordBytes + _fieldShift + RecordReasonOffset];
 
-        var ce = new CodeEntry(CodePacker.Unpack(packed), name, timezone, isDefault, admins, reason);
+        var ce = new CodeEntry(CodePacker.Unpack(packed), name, timezone, isDefault, admins, reason)
+        {
+            Country = _countryCode,
+        };
         _entryCache[recordId] = ce;
         return ce;
     }
@@ -736,6 +765,13 @@ internal sealed class ZpImageReader
     {
         exactHandled = false;
 
+        // GetClosest is US-only. MX codes are also 5 digits, so an MX image must not answer it —
+        // matches ZipPostRegistry, which only considers US (or country-less custom) entries.
+        if (_countryCode is { } country && country != CountryCode.US)
+        {
+            return null;
+        }
+
         var ints = _sortedUsZipInts ?? Publish(ref _sortedUsZipInts, BuildSortedUsZipInts());
         if (ints.Length == 0 || !int.TryParse(zip, out var key))
         {
@@ -833,14 +869,17 @@ internal sealed class ZpImageReader
             ? (int)ReadU32Fast(rec + RecordNameOffset)
             : (int)ReadU16Fast(rec + RecordNameOffset);
         var name      = Name(nameIdx);
-        var timezone  = _timezones[_image[rec + RecordTzOffset]];
-        var isDefault = (_image[rec + RecordFlagsOffset] & (byte)RecordFlags.IsDefault) != 0;
-        var reason    = (CodeReason)_image[rec + RecordReasonOffset];
+        var timezone  = _timezones[_image[rec + _fieldShift + RecordTzOffset]];
+        var isDefault = (_image[rec + _fieldShift + RecordFlagsOffset] & (byte)RecordFlags.IsDefault) != 0;
+        var reason    = (CodeReason)_image[rec + _fieldShift + RecordReasonOffset];
 
         // Piece 2 — reference the pre-built AdminLevel[] instead of allocating a new one.
-        var admins = _adminLevels[_image[rec + RecordAdminOffset]];
+        var admins = _adminLevels[_image[rec + _fieldShift + RecordAdminOffset]];
 
-        var entry = new CodeEntry(codeStr, name, timezone, isDefault, admins, reason);
+        var entry = new CodeEntry(codeStr, name, timezone, isDefault, admins, reason)
+        {
+            Country = _countryCode,
+        };
         _entryCache[recordId] = entry;
         return entry;
     }
@@ -857,7 +896,7 @@ internal sealed class ZpImageReader
             return cached;
         }
 
-        var flags = (RecordFlags)_image[_recordsBase + recordId * _recordBytes + RecordFlagsOffset];
+        var flags = (RecordFlags)_image[_recordsBase + recordId * _recordBytes + _fieldShift + RecordFlagsOffset];
         var codeStr = (flags & RecordFlags.IsRange) != 0
             ? RangeCodeForRecord(recordId)
             : CodeForExactRecord(recordId);

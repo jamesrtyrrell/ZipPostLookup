@@ -22,6 +22,11 @@ public interface IZipPostLookup
     /// <summary>
     /// Returns the default entry for the given postal code, or <c>null</c> if not found or <paramref name="code"/> is <c>null</c>.
     /// </summary>
+    /// <remarks>
+    /// US and MX codes share the 5-digit format. In a registry built from both, one code can
+    /// hold entries from each country and this returns the default of the country loaded last.
+    /// Use <see cref="GetAllByCode"/> and filter on <see cref="CodeEntry.Country"/> to choose.
+    /// </remarks>
     /// <param name="code">The postal code to look up (case-insensitive). <c>null</c> returns <c>null</c>.</param>
     /// <returns>The default <see cref="CodeEntry"/>, or <c>null</c> if not found.</returns>
     CodeEntry? GetByCode(string? code);
@@ -38,7 +43,10 @@ public interface IZipPostLookup
     /// Returns all entries for the given postal code (some codes map to multiple place names).
     /// </summary>
     /// <param name="code">The postal code to look up (case-insensitive).</param>
-    /// <returns>All matching entries, default entry first. Empty list if not found.</returns>
+    /// <returns>
+    /// All matching entries, default entry first. Empty list if not found. In a US+MX registry this
+    /// can include both countries' entries — check <see cref="CodeEntry.Country"/>.
+    /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="code"/> is <c>null</c>.</exception>
     IReadOnlyList<CodeEntry> GetAllByCode(string code);
 
@@ -67,7 +75,10 @@ public interface IZipPostLookup
     /// adjacent zip code if no exact match exists.
     /// </summary>
     /// <param name="zip">A 5-digit numeric US zip code string, e.g. <c>"10001"</c>.</param>
-    /// <returns>The exact or nearest matching <see cref="CodeEntry"/>.</returns>
+    /// <returns>
+    /// The exact or nearest matching US <see cref="CodeEntry"/>. Mexican entries are never
+    /// returned, so a registry or image with no US data returns <c>null</c>.
+    /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="zip"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">Thrown when <paramref name="zip"/> is not a 5-digit numeric string.</exception>
     CodeEntry? GetClosest(string zip);

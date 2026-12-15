@@ -69,6 +69,26 @@ public sealed class ZpImageParityTests
     }
 
     [Fact]
+    public void Batch_WithThrowToggleOn_NeverThrows_LikeRegistry()
+    {
+        // GetBatch is documented as unaffected by ThrowReasonExceptions; the image used to route
+        // through GetByCode and throw BadlyFormattedCodeException for a malformed code.
+        var image = ZpImageLookup.FromBuiltIn(CountryCode.US);
+        var registry = new ZipPostRegistry(CountryCode.US);
+        image.ThrowReasonExceptions(true);
+        registry.ThrowReasonExceptions(true);
+        var codes = new[] { "10001", "NOTAZIP", "99999" };
+
+        var expected = registry.GetBatch(codes);
+        var actual   = image.GetBatch(codes);
+
+        Assert.Null(actual["NOTAZIP"]);
+        Assert.Equal(expected["10001"]?.ZpCode, actual["10001"]?.ZpCode);
+        Assert.Equal(expected["99999"]?.ZpCode, actual["99999"]?.ZpCode);
+        Assert.Throws<BadlyFormattedCodeException>(() => image.GetByCode("NOTAZIP")); // toggle still live
+    }
+
+    [Fact]
     public void Closest_Matches()
     {
         var expected = Registry.GetClosest("00001");
@@ -130,6 +150,33 @@ public sealed class CaZpImageParityTests
         Assert.Null(Image.GetByCode("Z9Z9Z9"));
     }
 
+    [Theory]
+    [InlineData("A1E 3H0")]
+    [InlineData("a1e-3h0")]
+    [InlineData(" a1e3h0 ")]
+    public void RangeCode_FormattedInput_MatchesRegistry(string input)
+    {
+        var expected = Registry.GetByCode(input);
+        var actual   = Image.GetByCode(input);
+
+        Assert.NotNull(expected);
+        Assert.NotNull(actual);
+        Assert.Equal(TestCodes.CA.RangeZpCode, expected!.ZpCode);
+        Assert.Equal(TestCodes.CA.RangeZpCode, actual!.ZpCode);
+        Assert.Single(Image.GetAllByCode(input));
+    }
+
+    [Theory]
+    [InlineData("A1E3")]
+    [InlineData("A1E3!!")]
+    [InlineData("A1E3H0X")]
+    public void RangeFsaPrefix_MalformedInput_Misses(string input)
+    {
+        Assert.Null(Registry.GetByCode(input));
+        Assert.Null(Image.GetByCode(input));
+        Assert.Empty(Image.GetAllByCode(input));
+    }
+
     [Fact]
     public void ReverseLookups_MatchRegistry()
     {
@@ -147,5 +194,74 @@ public sealed class CaZpImageParityTests
         var sample = Image.GetByState("ON")[0];
         Assert.Equal("ON", sample.Admin1Code);
         Assert.False(string.IsNullOrEmpty(sample.ZpCode));
+    }
+}
+
+/// <summary>
+/// MX parity: the embedded Mexican image is the only built-in in the u32-nameIndex format
+/// (<c>mx.u32.zpi.br</c>, 8-byte records), so it is the one that exercises the shifted
+/// tz/admin/flags/reason offsets. Compares every record of every code, not just the default.
+/// </summary>
+public sealed class MxZpImageParityTests
+{
+    private static readonly ZipPostRegistry Registry = new(CountryCode.MX);
+    private static readonly ZpImageLookup Image = ZpImageLookup.FromBuiltIn(CountryCode.MX);
+
+    [Fact]
+    public void EveryCode_AllEntries_MatchRegistry()
+    {
+        var distinctCodes = Registry.GetAll()
+            .Select(e => e.ZpCode)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+        var verified = 0;
+        foreach (var code in distinctCodes)
+        {
+            var expected = Registry.GetAllByCode(code);
+            var actual   = Image.GetAllByCode(code);
+
+            Assert.Equal(expected.Count, actual.Count);
+            Assert.Equal(Registry.GetByCode(code), Image.GetByCode(code), MxEntryComparer.Instance);
+
+            var expectedSet = expected.OrderBy(e => e.PlaceName, StringComparer.Ordinal).ThenBy(e => e.IsDefault).ThenBy(e => e.Admin1Code, StringComparer.Ordinal).ToList();
+            var actualSet   = actual.OrderBy(e => e.PlaceName, StringComparer.Ordinal).ThenBy(e => e.IsDefault).ThenBy(e => e.Admin1Code, StringComparer.Ordinal).ToList();
+            for (var i = 0; i < expectedSet.Count; i++)
+            {
+                Assert.Equal(expectedSet[i], actualSet[i], MxEntryComparer.Instance);
+            }
+
+            verified++;
+        }
+
+        Assert.True(verified > 30_000, $"Expected >30k codes, verified {verified}.");
+    }
+
+    [Fact]
+    public void ExactCode_MatchesTestCodes()
+    {
+        var entry = Image.GetByCode(TestCodes.MX.ExactCode);
+
+        Assert.NotNull(entry);
+        Assert.Equal(TestCodes.MX.ExactPlaceName, entry!.PlaceName);
+        Assert.Equal(TestCodes.MX.ExactAdmin1Code, entry.Admin1Code);
+        Assert.Equal(TestCodes.MX.ExactTimezone, entry.Timezone);
+        Assert.True(entry.IsDefault);
+    }
+
+    private sealed class MxEntryComparer : IEqualityComparer<CodeEntry?>
+    {
+        public static readonly MxEntryComparer Instance = new();
+
+        public bool Equals(CodeEntry? x, CodeEntry? y) =>
+            x is not null && y is not null &&
+            x.ZpCode == y.ZpCode &&
+            x.PlaceName == y.PlaceName &&
+            x.Timezone == y.Timezone &&
+            x.IsDefault == y.IsDefault &&
+            x.Reason == y.Reason &&
+            x.Admin1 == y.Admin1 &&
+            x.Admin1Code == y.Admin1Code;
+
+        public int GetHashCode(CodeEntry? obj) => obj?.ZpCode.GetHashCode() ?? 0;
     }
 }

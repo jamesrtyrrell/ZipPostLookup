@@ -5,6 +5,7 @@ using ZipPostLookup.CountryDataTools.Database;
 using ZipPostLookup.CountryDataTools.Database.Sql;
 using ZipPostLookup.CountryDataTools.Models.Dbo;
 using ZipPostLookup.CountryDataTools.Models.Enums;
+using ZipPostLookup.CountryDataTools.Dsv;
 
 namespace ZipPostLookup.Tests.Cdt;
 
@@ -15,6 +16,7 @@ namespace ZipPostLookup.Tests.Cdt;
 /// bulk methods, and transactional delete. Each test starts from an empty reference table.
 /// Skips automatically when no test database can be provisioned.
 /// </summary>
+[Collection(WorkingDirectoryCollection.Name)]
 public class CdtDatabaseIntegrationTests : IClassFixture<CdtDatabaseFixture>
 {
     private readonly CdtDatabaseFixture _fx;
@@ -52,11 +54,30 @@ public class CdtDatabaseIntegrationTests : IClassFixture<CdtDatabaseFixture>
     {
         Assert.SkipUnless(_fx.Available, _fx.SkipReason);
 
-        var ok = await _fx.Db.Data.MergeDataRecordsAsync([UsRow()]);
+        await _fx.Db.Data.MergeDataRecordsAsync([UsRow()]);
 
-        Assert.True(ok);
         Assert.True(await _fx.Db.Reference.HasDataAsync("US"));
         Assert.Equal(1, await _fx.Db.Reference.GetCountAsync("US"));
+    }
+
+    [Fact]
+    public async Task DataServices_Merge_PersistsAltNameOfAndFlagged()
+    {
+        Assert.SkipUnless(_fx.Available, _fx.SkipReason);
+
+        // autopromote writes alias rows through this path; importref reloads flagged rows through
+        // the same default mapping. Both columns must reach the table.
+        var alias = UsRow(zip: "10001", name: "Manhattan");
+        alias.IsDefault = false;
+        alias.AltNameOf = "New York";
+        alias.Flagged   = DataFlagReasonType.Obsolete;
+        await _fx.Db.Data.MergeDataRecordsAsync([UsRow(zip: "10001", name: "New York"), alias]);
+
+        using var conn = _fx.OpenConnection();
+        var (altNameOf, flagged) = conn.QueryFirst<(string? AltNameOf, int Flagged)>(
+            "SELECT AltNameOf, Flagged FROM data.Reference WHERE CountryId='US' AND ZpCode='10001' AND PlaceName='Manhattan'");
+        Assert.Equal("New York", altNameOf);
+        Assert.Equal((int)DataFlagReasonType.Obsolete, flagged);
     }
 
     [Fact]
@@ -123,6 +144,55 @@ public class CdtDatabaseIntegrationTests : IClassFixture<CdtDatabaseFixture>
 
         await _fx.Db.Delete.DeleteCommandAsync(CommonQueries.DeleteReferenceData, new { CountryId = "US" });
         Assert.Equal(0, await _fx.Db.Reference.GetCountAsync("US"));
+    }
+
+    // ── importref --force: transactional replace ───────────────────────────────
+
+    [Fact]
+    public async Task ReplaceFromEmbeddedCsv_ReplacesRows_AndRevokesGold()
+    {
+        Assert.SkipUnless(_fx.Available, _fx.SkipReason);
+
+        // A stale row (not in the embedded CSV) that also holds a gold certification.
+        await _fx.Db.Data.MergeDataRecordsAsync([UsRow(zip: "99999", name: "Stale Town")]);
+        using var conn = _fx.OpenConnection();
+        await conn.ExecuteAsync(
+            "INSERT INTO data.GoldCode (CountryId, ZpCode, GoldAt, ChecksVersion) VALUES ('US', '99999', SYSDATETIMEOFFSET(), 1)");
+
+        // EmbeddedCsvLoader resolves {cwd}/ZipPostLookup.CountryDataTools/Data — the CLI is run from
+        // the repo root — so point the working directory there for the duration of the call.
+        await WorkingDirectoryCollection.AtRepoRootAsync(() => _fx.Db.Reference.ReplaceFromEmbeddedCsvAsync("US"));
+
+        Assert.Equal(0, conn.ExecuteScalar<int>(
+            "SELECT COUNT(*) FROM data.Reference WHERE CountryId = 'US' AND ZpCode = '99999'"));
+        Assert.Equal(0, await GoldCountAsync(conn, "99999"));
+        Assert.True(await _fx.Db.Reference.GetCountAsync("US") > 40_000);
+
+        // Curation columns from the archive survive the reload: alias rows keep AltNameOf, and
+        // coordinates are restored rather than reset to "---".
+        Assert.True(conn.ExecuteScalar<int>(
+            "SELECT COUNT(*) FROM data.Reference WHERE CountryId = 'US' AND AltNameOf IS NOT NULL") > 0);
+        Assert.Equal("40.922300", conn.ExecuteScalar<string>(
+            "SELECT Lat FROM data.Reference WHERE CountryId = 'US' AND ZpCode = '00501' AND IsDefault = 1"));
+
+        // Flags survive too: the reload no longer resets every row to Valid.
+        var archiveFlagged = WorkingDirectoryCollection.AtRepoRoot(() => EmbeddedCsvLoader.Load("US"))
+            .Count(r => r.Flagged is not null and not DataFlagReasonType.Valid);
+        Assert.True(archiveFlagged > 0, "The US archive should carry flagged rows.");
+        Assert.Equal(archiveFlagged, conn.ExecuteScalar<int>(
+            "SELECT COUNT(*) FROM data.Reference WHERE CountryId = 'US' AND Flagged <> 0"));
+    }
+
+    [Fact]
+    public async Task ReplaceFromEmbeddedCsv_UnknownCountry_ThrowsAndLeavesRowsUntouched()
+    {
+        Assert.SkipUnless(_fx.Available, _fx.SkipReason);
+
+        await _fx.Db.Data.MergeDataRecordsAsync([UsRow()]);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => _fx.Db.Reference.ReplaceFromEmbeddedCsvAsync("ZZ"));
+
+        Assert.Equal(1, await _fx.Db.Reference.GetCountAsync("US"));
     }
 
     // ── Gold certification (the four gold conditions) ───────────────────────────

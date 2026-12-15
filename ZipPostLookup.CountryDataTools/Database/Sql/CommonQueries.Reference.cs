@@ -731,7 +731,8 @@ public static partial class CommonQueries
                 ISNULL(ra.Code,  '---')        AS Admin1Code,
                 CAST(r.TimezoneChecked AS BIT) AS TimezoneChecked,
                 CAST(r.NameChecked     AS BIT) AS NameChecked,
-                r.AltNameOf
+                r.AltNameOf,
+                r.Flagged
             FROM data.Reference r
             LEFT JOIN data.ReferenceAdmins ra
                 ON  ra.ReferenceId  = r.ReferenceId
@@ -753,7 +754,8 @@ public static partial class CommonQueries
                 ISNULL(ra.Code,  '---')        AS Admin1Code,
                 CAST(r.TimezoneChecked AS BIT) AS TimezoneChecked,
                 CAST(r.NameChecked     AS BIT) AS NameChecked,
-                r.AltNameOf
+                r.AltNameOf,
+                r.Flagged
             FROM data.Reference r
             LEFT JOIN data.ReferenceAdmins ra
                 ON  ra.ReferenceId  = r.ReferenceId

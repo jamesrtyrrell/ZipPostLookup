@@ -44,7 +44,10 @@ public static class DapperPlusConfiguration
 
     private static void ConfigureDataReference()
     {
-        // Default mapping — bulk insert/merge of full reference rows (ingest ref).
+        // Default mapping — bulk insert/merge of full reference rows (ingest ref, autopromote
+        // alias rows, codes-only import). Every writer builds complete rows, so AltNameOf and
+        // Flagged are mapped too: without them alias rows were saved as ordinary place names and
+        // a reload reset every flag. Curated is a computed column (both checks = 1), never written.
         // AfterAction propagates the generated ReferenceId PK back to child admin rows.
         DapperPlusManager.Entity<DataReference>()
             .Table("data.Reference")
@@ -58,6 +61,8 @@ public static class DapperPlusConfiguration
             .Map(x => x.Lng, "Lng")
             .Map(x => x.TimezoneChecked, "TimezoneChecked")
             .Map(x => x.NameChecked, "NameChecked")
+            .Map(x => x.AltNameOf, "AltNameOf")
+            .Map(x => (int)x.Flagged, "Flagged")
             .Ignore(x => x.Curated)
             .Ignore(x => x.Admin1)
             .Ignore(x => x.Admin1Code)

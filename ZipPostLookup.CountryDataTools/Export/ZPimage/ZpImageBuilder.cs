@@ -75,8 +75,17 @@ internal static class ZpImageBuilder
         var names    = new StringPool();
         var records  = new List<BuiltRecord>(rows.Count);
 
-        byte ResolveTz(string tz)       => (byte)(tzToIndex.TryGetValue(tz, out var i) ? i : 0);
-        byte ResolveAdmin(string code)  => (byte)(adminToIndex.TryGetValue(code, out var i) ? i : 0);
+        // A value missing from the table must fail the build: falling back to index 0 would ship
+        // the row with a real but wrong timezone / division (whatever happens to sit at slot 0).
+        byte ResolveTz(string tz) => tzToIndex.TryGetValue(tz, out var i)
+            ? (byte)i
+            : throw new InvalidOperationException(
+                $"{country}: timezone '{tz}' is not in the image's timezone table ({tzTable.Length} entries).");
+
+        byte ResolveAdmin(string code) => adminToIndex.TryGetValue(code, out var i)
+            ? (byte)i
+            : throw new InvalidOperationException(
+                $"{country}: admin1 code '{code}' is not in the image's admin table ({adminTable.Length} entries).");
 
         // ── Split exact vs range rows ─────────────────────────────────────────
         var exactRows = new List<ExportRow>(rows.Count);

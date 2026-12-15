@@ -30,6 +30,11 @@ internal static class ZpImageFormat
     public const int    RangeEntryBytes     = 20;
     public const int    SectionAlignment    = 8;
 
+    // Upper bound on the uncompressed size a .zpi.br may declare in its 4-byte prefix. The largest
+    // built-in image (CA) is ~23 MB on 2026-12-15; 256 MB leaves ~11x headroom for new countries
+    // while stopping a hostile prefix from forcing a near-2 GB allocation.
+    public const int    MaxUncompressedBytes = 256 * 1024 * 1024;
+
     // Record field offsets within a RecordBytes-sized entry:
     public const int RecordNameOffset  = 0;  // u16 — index into NamePool
     public const int RecordTzOffset    = 2;  // u8  — index into TimezoneTable

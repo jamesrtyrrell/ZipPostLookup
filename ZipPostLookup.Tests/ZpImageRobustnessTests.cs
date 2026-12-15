@@ -103,6 +103,37 @@ public sealed class ZpImageRobustnessTests
         }
     }
 
+    [Theory]
+    [InlineData(0x7FFF_FFFFu)] // ~2 GB — would previously have been allocated before any check
+    [InlineData(0xFFFF_FFFFu)] // > int.MaxValue — previously cast to a negative size
+    [InlineData(8u)]           // smaller than the 32-byte header
+    public void FromFile_RejectsAnOutOfRangeSizePrefix_EvenWithoutValidate(uint declaredSize)
+    {
+        var bytes = CompressedUsImage();
+        BitConverter.GetBytes(declaredSize).CopyTo(bytes, 0);
+
+        var dir  = Directory.CreateTempSubdirectory().FullName;
+        var path = Path.Combine(dir, "us.u16.zpi.br");
+        File.WriteAllBytes(path, bytes);
+        try
+        {
+            Assert.Throws<InvalidDataException>(() => ZpImageLookup.FromFile(path, "State"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void FromImage_RejectsATruncatedSectionTable_EvenWithoutValidate()
+    {
+        // Header intact (magic, version, counts) but cut off inside the section table.
+        var truncated = LoadRawUsImage()[..40];
+
+        Assert.Throws<InvalidDataException>(() => ZpImageLookup.FromImage(truncated, "State"));
+    }
+
     [Fact]
     public void VerifyHash_ThrowsWhenSidecarMissing()
     {

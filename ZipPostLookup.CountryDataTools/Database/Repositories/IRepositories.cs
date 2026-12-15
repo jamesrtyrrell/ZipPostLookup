@@ -138,6 +138,14 @@ public interface IReferenceRepository
     /// </summary>
     Task LoadFromEmbeddedCsvAsync(string countryCode);
 
+    /// <summary>
+    /// Replaces every [data].[reference] row for <paramref name="countryCode"/> with the embedded
+    /// CSV in one transaction: revokes gold certifications, deletes the existing rows, resets
+    /// CodeCount, and bulk-loads. Any failure — including a CSV row that cannot be converted —
+    /// rolls back and leaves the existing data untouched. Used by importref --force.
+    /// </summary>
+    Task ReplaceFromEmbeddedCsvAsync(string countryCode);
+
     /// <summary>Returns the row count currently in [data].[reference] for this country.</summary>
     Task<int> GetCountAsync(string countryCode);
 

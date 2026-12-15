@@ -24,7 +24,7 @@
     <PackageReference Include="GeoTimeZone" Version="5.0.0" />
     <PackageReference Include="Dapper" Version="2.1.35" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
-    <PackageReference Include="Z.Dapper.Plus" Version="9.3.2" />
+    <PackageReference Include="Z.Dapper.Plus" Version="9.3.8" />
   </ItemGroup>
 
   <ItemGroup>

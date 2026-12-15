@@ -78,6 +78,7 @@ public static class AutoPromoteAliasesCommand
 
         var promoted = 0;
         var skipped = 0;
+        var failed = 0;
 
         foreach (var candidate in candidates)
         {
@@ -128,7 +129,21 @@ public static class AutoPromoteAliasesCommand
                 AltNameOf = matchedName
             };
 
-            await db.Data.MergeDataRecordsAsync(new List<IDataSchema> { aliasRow });
+            // Resolving the discrepancy after a failed insert would close the review item and lose
+            // the alias, so on failure leave it open for the next run instead.
+            try
+            {
+                await db.Data.MergeDataRecordsAsync(new List<IDataSchema> { aliasRow });
+            }
+            catch (Exception ex)
+            {
+                AnsiConsole.MarkupLine(
+                    $"  [red]✗[/] {Markup.Escape(candidate.ZpCode),-12}  " +
+                    $"{Markup.Escape(candidate.InValue),-30} alias insert failed — discrepancy left open: " +
+                    Markup.Escape(ex.Message));
+                failed++;
+                continue;
+            }
 
             // Resolve all matching discrepancies for this (ZpCode, InValue)
             await db.Exec.ExecuteAsync(
@@ -155,9 +170,9 @@ public static class AutoPromoteAliasesCommand
                     $"  [grey]Closed {closed:N0} stale discrepancy row(s) where InValue already exists as a Reference row.[/]");
         }
 
-        PrintSummary(promoted, skipped, opts.DryRun);
+        PrintSummary(promoted, skipped, failed, opts.DryRun);
 
-        return 0;
+        return failed > 0 ? 1 : 0;
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────
@@ -171,11 +186,15 @@ public static class AutoPromoteAliasesCommand
         Console.WriteLine();
     }
 
-    private static void PrintSummary(int promoted, int skipped, bool dryRun)
+    private static void PrintSummary(int promoted, int skipped, int failed, bool dryRun)
     {
         var action = dryRun ? "Would promote" : "Promoted";
         AnsiConsole.MarkupLine($"  {action}:  [green]{promoted:N0}[/]");
         AnsiConsole.MarkupLine($"  Skipped:   [grey]{skipped:N0}[/]  (no equivalent match)");
+        if (failed > 0)
+        {
+            AnsiConsole.MarkupLine($"  Failed:    [red]{failed:N0}[/]  (alias insert failed; discrepancy left open)");
+        }
     }
 
     private static bool TryParseArgs(string[] args, out Options opts)

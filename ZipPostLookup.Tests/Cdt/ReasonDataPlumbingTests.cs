@@ -59,6 +59,31 @@ public sealed class ReasonDataPlumbingTests
         Assert.Throws<ObsoleteCodeException>(() => image.GetByCode("99904"));
     }
 
+    [Fact]
+    public void ZpImage_ValueMissingFromMetaTables_FailsTheBuild()
+    {
+        // Meta tables that don't contain the rows' timezone / admin code used to map silently to
+        // index 0 — shipping the row with whatever real value sat in slot 0.
+        var tzMissing = new ExportMeta
+        {
+            TimezoneIndex = new[] { "America/New_York" },
+            AdminIndex    = new[] { (Code: "IL", Name: "Illinois") },
+        };
+        var adminMissing = new ExportMeta
+        {
+            TimezoneIndex = new[] { "America/Chicago" },
+            AdminIndex    = new[] { (Code: "NY", Name: "New York") },
+        };
+
+        var tzEx = Assert.Throws<InvalidOperationException>(
+            () => ZpImageBuilder.Build("US", BuildRows(), tzMissing));
+        Assert.Contains("America/Chicago", tzEx.Message);
+
+        var adminEx = Assert.Throws<InvalidOperationException>(
+            () => ZpImageBuilder.Build("US", BuildRows(), adminMissing));
+        Assert.Contains("IL", adminEx.Message);
+    }
+
     // ── CSV (the format read by BuiltInDataSource) ──────────────────────────────
 
     [Fact]
@@ -95,7 +120,7 @@ public sealed class ReasonDataPlumbingTests
         var type = typeof(CodeEntry).Assembly.GetType("ZipPostLookup.Sources.BuiltInDataSource")!;
         var method = type.GetMethod("ParseLine", BindingFlags.NonPublic | BindingFlags.Static)!;
         var levelNames = new[] { "State" };
-        return (CodeEntry?)method.Invoke(null, new object?[] { line, levelNames, null, null });
+        return (CodeEntry?)method.Invoke(null, new object?[] { line, CountryCode.US, levelNames, null, null });
     }
 
     // ── RangeCompressStage carries Reason through a merged range row ────────────

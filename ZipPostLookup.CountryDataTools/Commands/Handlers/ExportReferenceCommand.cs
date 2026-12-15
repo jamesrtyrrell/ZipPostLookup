@@ -1,4 +1,5 @@
 ﻿using System.IO.Compression;
+using System.Globalization;
 using Dapper;
 using Spectre.Console;
 using ZipPostLookup.CountryDataTools.Commands.Display;
@@ -22,8 +23,8 @@ namespace ZipPostLookup.CountryDataTools.Commands.Handlers;
 /// Three export targets:
 ///
 ///   --target ref  (source of truth)
-///     Exports [data].[reference] as a full ReferenceDataCSV including TimezoneChecked
-///     and NameChecked columns. Default output:
+///     Exports [data].[reference] as a full ReferenceDataCSV including TimezoneChecked,
+///     NameChecked, AltNameOf and Flagged (DataFlagReasonType as int) columns. Default output:
 ///       ZipPostLookup.CountryDataTools/Data/{cc}/{cc}.csv
 ///     The directory is created automatically. No pipeline transformation is applied.
 ///     Re-import this file to restore the working database from scratch.
@@ -334,7 +335,7 @@ public static class ExportReferenceCommand
             leaveOpen: true))
         {
             await writer.WriteLineAsync(
-                "ZpCode,PlaceName,Timezone,IsDefault,Lat,Lng,Admin1,Admin1Code,TimezoneChecked,NameChecked,AltNameOf");
+                "ZpCode,PlaceName,Timezone,IsDefault,Lat,Lng,Admin1,Admin1Code,TimezoneChecked,NameChecked,AltNameOf,Flagged");
 
             foreach (var row in rows)
             {
@@ -349,7 +350,8 @@ public static class ExportReferenceCommand
                     AlwaysQuote(row.Admin1Code      ?? "---"),
                     row.TimezoneChecked ? "true" : "false",
                     row.NameChecked     ? "true" : "false",
-                    AlwaysQuote(row.AltNameOf       ?? "")));
+                    AlwaysQuote(row.AltNameOf       ?? ""),
+                    ((int)row.Flagged).ToString(CultureInfo.InvariantCulture)));
             }
         }
 

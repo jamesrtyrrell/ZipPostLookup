@@ -313,7 +313,7 @@ Exports the frozen binary ZPI image (`.zpi.br`) to `ZipPostLookup/Data/{cc}/`. O
 
 # Snapshot
 
-Full export pipeline for all three countries in sequence. Step 1: `export --target ref --all --curated-only`.
+Full export pipeline for all three countries in sequence. Step 1: `export --target ref --all` (full table, so `importref` can rebuild from it).
 Step 2: `export --all --curated-only` (optimised CSVs + ZPI images). Stops on first failure. Requires confirmation.
 
 **Files:**
